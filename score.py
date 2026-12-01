@@ -8,6 +8,7 @@ Changes from the baseline:
 """
 from datetime import date
 
+import numpy as np
 import pandas as pd
 import yfinance as yf
 
@@ -115,4 +116,6 @@ def ticker_scores(ticker: str, weights: dict, settings: dict,
     df = compute_score(fetch_prices(ticker), weights,
                        settings.get("z_window", 60), settings.get("smooth_window", 7))
     df = add_indicators(df)  # on full history, so every value is warmed up
+    # swing-chart reversal threshold: one typical month's move (std of 21-day log returns, last 5 years)
+    df["SwingThresh"] = round(float(np.log(df["Adj Close"]).diff().tail(252 * 5).std()) * 21 ** 0.5, 3)
     return df[df["Date"] >= start].reset_index(drop=True)

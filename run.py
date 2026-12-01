@@ -11,7 +11,8 @@ from pathlib import Path
 import plotly
 import yaml
 
-from charts import decomposition_chart, ma_adx_chart, span_chart, year_chart
+from charts import (ath_dist_chart, ath_pct_chart, decomposition_chart, ma_adx_chart, span_chart,
+                    swing_chart, year_chart)
 from score import ticker_scores
 
 HERE = Path(__file__).parent
@@ -113,6 +114,8 @@ def info_panel(threshold: float) -> str:
         contributes to the score each day.</li>
       <li><b>Moving Averages and ADX, Trailing Year</b>: price over the past year with its
         moving averages, and a trend-strength panel below (explained next).</li>
+      <li><b>Price and % of All-Time High</b>, <b>Up and Down Swings</b>, and <b>Cumulative
+        Distribution of % of ATH</b>, all over the trailing year (explained below).</li>
     </ul>
 
     <h3>Moving Averages and ADX chart</h3>
@@ -133,6 +136,35 @@ def info_panel(threshold: float) -> str:
     <p class="note">Hovering (or tapping, on a phone) shows that day's values in small boxes
     fixed at the upper left of each panel, so they stay visible however the chart is zoomed.
     Price labels appear on both sides of the top panel.</p>
+
+    <h3>Price and % of All-Time High chart</h3>
+    <p>The purple line (left scale) is each day's price as a percentage of the highest price
+    reached up to that day, the same % of ATH shown on the Overview. The background bands use
+    the Overview colors: green at 97% or more, yellow from 94% to 97%, red below 94%. The blue
+    line (right scale) is the price. The white diamond marks the price at the start of the
+    year (the last close before January 1) with the change since then, and the gold dot and
+    dashed line mark the all-time high. After the most recent high the two lines move
+    together, because % of ATH is then simply the price divided by a fixed number.</p>
+
+    <h3>Up and Down Swings chart</h3>
+    <p>Patterned on the familiar bull-and-bear market chart. The year is split into rising
+    swings (blue, above the line) and falling swings (orange, below it), and each swing starts
+    again at 0%. The bubble at the end of each swing shows its total gain or loss; a hollow
+    bubble is the current swing, which is still under way. The box gives the number of swings
+    and their average size and length.</p>
+    <p class="note">A swing is counted as over once the price has turned back by about one
+    typical month's move for that fund (shown in the title; based on the last five years).
+    That means a turning point is only confirmed some days after it happens. Each swing's
+    hover text also gives its average level, for example how far below the peak the price sat
+    on an average day during a decline.</p>
+
+    <h3>Cumulative Distribution of % of ATH chart</h3>
+    <p>For each level of % of ATH along the bottom, the purple line shows the share of the
+    past year's trading days when the price was at or below that level. It always rises from
+    0% to 100%; a steep section means many days were spent near that level. The circle marks
+    today: its height is the share of days that were at or below today's level, so a low
+    reading means today is near the bottom of the year's range relative to the high. The
+    background uses the Overview colors, and the box gives the share of days in each band.</p>
     <p class="note">Hover over any chart to read exact values; drag to zoom, double-click to
     reset. On a phone, tap a chart to read values and use the buttons above it to change the
     date range. Prices come from Yahoo Finance and update after each trading day's fund prices
@@ -180,6 +212,9 @@ def build() -> Path:
                 span_chart(df, ticker, settings),
                 decomposition_chart(df, ticker),
                 ma_adx_chart(df, ticker),
+                ath_pct_chart(df, ticker),
+                swing_chart(df, ticker),
+                ath_dist_chart(df, ticker),
             ))
         except Exception as e:  # keep the rest of the page working if one ticker fails
             rows.append(f'<tr class="err"><td class="c-ticker">{ticker}</td>'
@@ -268,7 +303,7 @@ PHONE_JS = """
     const ph = el._phone;
     btn.parentNode.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === btn));
     if (months === null) return Plotly.relayout(el, ph.all);
-    const end = el.calcdata[0][el.calcdata[0].length - 1].x;
+    const end = Math.max(...el.calcdata.map(cd => cd[cd.length - 1].x).filter(x => typeof x === 'number'));
     const d = new Date(end);
     if (months === 'ytd') { d.setUTCMonth(0, 1); } else { d.setUTCMonth(d.getUTCMonth() - months); }
     const start = d.getTime();
@@ -285,8 +320,22 @@ PHONE_JS = """
       const ys = price.filter(p => p.x >= start && p.x <= end).map(p => p.y);
       if (ys.length) {
         const lo = Math.min(...ys), hi = Math.max(...ys), h = Math.max(hi - lo, lo * 0.005);
-        if (ph.stack) upd['yaxis.range'] = upd['yaxis3.range'] = [lo - h * 0.08, hi + h * 0.15];
-        else upd['yaxis2.range'] = [lo - h * 0.1, lo + h * 2];
+        const ax = price[0].trace.yaxis === 'y2' ? 'yaxis2' : 'yaxis';
+        if (el.data.some(t => t.name === 'Sell Score')) upd['yaxis2.range'] = [lo - h * 0.1, lo + h * 2];
+        else if (ax === 'yaxis2') upd['yaxis2.range'] = [lo - h * 0.08, hi + h * 0.15];
+        else {
+          upd['yaxis.range'] = [lo - h * 0.08, hi + h * 0.15];
+          if (el._fullLayout.yaxis3) upd['yaxis3.range'] = upd['yaxis.range'];
+        }
+      }
+    }
+    // % of ATH line (right axis): fit to the visible dates, never above 100.8%
+    const pct = el.calcdata.find(cd => cd[0].trace.meta === 'pct');
+    if (pct) {
+      const ys = pct.filter(p => p.x >= start && p.x <= end).map(p => p.y);
+      if (ys.length) {
+        const lo = Math.min(...ys), hi = Math.max(...ys), h = Math.max(hi - lo, 0.5);
+        upd[pct[0].trace.yaxis === 'y2' ? 'yaxis2.range' : 'yaxis.range'] = [lo - h * 0.1, Math.min(100.8, hi + h * 0.15)];
       }
     }
     Plotly.relayout(el, upd);
@@ -294,11 +343,12 @@ PHONE_JS = """
 
   function phonify(el) {
     const fl = el._fullLayout, isScore = !!(fl.yaxis2 && fl.yaxis2.overlaying), stack = !!fl.xaxis2;
+    const priceLeft = isScore && !el.data.some(t => t.name === 'Sell Score');  // left axis rescales too
     const title = fl.title.text.replace('Sell Score for ', '').replace(', Trailing Year', '');
     const dtick = {M1: 'M2', M3: 'M6'}[fl.xaxis.dtick];
     const upd = {
       dragmode: false, 'title.text': title, 'title.font.size': 13, 'title.x': 0.02,
-      'title.xanchor': 'left', margin: {l: 34, r: isScore ? 48 : 10, t: 36, b: 28},
+      'title.xanchor': 'left', margin: {l: priceLeft ? 42 : 34, r: isScore ? 48 : 10, t: 36, b: 28},
       'legend.orientation': 'h', 'legend.x': 0, 'legend.xanchor': 'left', 'legend.y': -0.07,
       'legend.yanchor': 'top', 'legend.font.size': 10, 'legend.entrywidth': 74,
       'xaxis.fixedrange': true, 'yaxis.fixedrange': true, 'xaxis.tickfont.size': 10,
@@ -308,10 +358,12 @@ PHONE_JS = """
       }),
     };
     if (dtick) upd['xaxis.dtick'] = dtick; else upd['xaxis.nticks'] = 6;
+    if (fl.meta && fl.meta.norange) upd['xaxis.title.text'] = '';  // axis title would overlap the ticks
     if (isScore) Object.assign(upd, {'yaxis2.fixedrange': true, 'yaxis2.title.text': '', 'yaxis2.tickfont.size': 10, 'yaxis2.tickformat': ',.0f'});
     el._phone = {all: {'xaxis.range': fl.xaxis.range.slice(), 'xaxis.dtick': dtick || null,
                        'xaxis.tickformat': fl.xaxis.tickformat || '', 'xaxis.nticks': dtick ? null : 6}};
     if (isScore) el._phone.all['yaxis2.range'] = fl.yaxis2.range.slice();
+    if (priceLeft) el._phone.all['yaxis.range'] = fl.yaxis.range.slice();
     if (stack) {
       el._phone.stack = true;
       Object.assign(upd, {'xaxis2.fixedrange': true, 'yaxis2.fixedrange': true, 'yaxis2.title.text': '',
@@ -329,14 +381,14 @@ PHONE_JS = """
     el.style.height = height + 'px';
     const bar = document.createElement('div');
     bar.className = 'ranges';
-    [['1M', 1], ['3M', 3], ['6M', 6], ['YTD', 'ytd'], ['All', null]].forEach(([label, months]) => {
+    if (!(fl.meta && fl.meta.norange)) [['1M', 1], ['3M', 3], ['6M', 6], ['YTD', 'ytd'], ['All', null]].forEach(([label, months]) => {
       const b = document.createElement('button');
       b.textContent = label;
       b.className = months === null ? 'on' : '';
       b.addEventListener('click', () => setRange(el, months, b));
       bar.appendChild(b);
     });
-    el.closest('.chart').insertBefore(bar, el.closest('.chart').firstChild);
+    if (bar.children.length) el.closest('.chart').insertBefore(bar, el.closest('.chart').firstChild);
     const smooth = el.data.findIndex(t => t.name === 'Smoothed Score');
     if (smooth >= 0) Plotly.restyle(el, {name: 'Smoothed'}, [smooth]);  // fits the narrow legend
     return Plotly.relayout(el, upd);
@@ -360,10 +412,12 @@ PHONE_JS = """
       if (!p0) return;
       const i = p0.pointNumber, fl = el._fullLayout, s = fl._size;
       const date = new Date(p0.x).toLocaleDateString('en-US', {timeZone: 'UTC', month: '2-digit', day: '2-digit', year: 'numeric'});
+      const overlay = !!(fl.yaxis2 && fl.yaxis2.overlaying);
       const lines = el.calcdata.map(cd => cd[0].trace).filter(t => t.showlegend !== false && t.name && t.visible === true && el.calcdata[t.index].length > 1);
       Object.entries(boxes).forEach(([k, b]) => {
-        const rows = lines.filter(t => t.yaxis === k).map(t => {
-          const pt = el.calcdata[t.index][i], y = pt ? pt.y : null, v = y == null ? '–' : (k === 'y2' ? y.toFixed(1) : '$' + y.toFixed(2));
+        const rows = lines.filter(t => (overlay ? 'y' : t.yaxis) === k).map(t => {
+          const pt = el.calcdata[t.index][i], y = pt ? pt.y : null;
+          const v = y == null ? '–' : t.meta === 'pct' ? y.toFixed(1) + '%' : (t.yaxis === 'y2' && !overlay ? y.toFixed(1) : '$' + y.toFixed(2));
           return '<span><i style="background:' + t.line.color + '"></i>' + t.name.replace('-day avg', 'd') + '</span><b>' + v + '</b>';
         });
         if (!rows.length || !fl[b.axis]) { b.box.style.display = 'none'; return; }

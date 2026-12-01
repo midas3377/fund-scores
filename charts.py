@@ -230,3 +230,246 @@ def ma_adx_chart(df: pd.DataFrame, ticker: str) -> go.Figure:
     fig.update_yaxes(title_text="ADX / DI", row=2, col=1,
                      range=[0, 100] if bool(last["OnePrice"]) else None)
     return fig
+
+
+PCT_ATH_COLOR = "#7b3fa0"   # % of ATH line (new series; purple so it can't be confused with price)
+YEAR_START_COLOR = "#2b2b2b"
+# Overview "% of ATH" colors, reused as faint bands behind the % line
+ATH_BANDS = [(97, None, "#d8f0dc"), (94, 97, "#fff1bf"), (None, 94, "#f6d6d6")]
+
+
+def ath_pct_chart(df: pd.DataFrame, ticker: str) -> go.Figure:
+    """Trailing year: % of ATH (left), Adj Close (right) with start-of-year and ATH markers."""
+    last_date = df["Date"].max()
+    start = last_date - pd.DateOffset(years=1)
+    d = df[df["Date"] >= start]
+    last = d.iloc[-1]
+    adj = d["Adj Close"].astype(float)
+    pct = 100 * adj / d["ATH"].astype(float)
+    x_end = last_date + pd.Timedelta(days=5)
+
+    fig = go.Figure()
+    # faint bands matching the Overview colors (>= 97 green, 94-97 yellow, < 94 red) on the % axis
+    p_lo = max(0.0, float(pct.min()) - 1.5)
+    p_hi = 100.8
+    for lo, hi, color in ATH_BANDS:
+        y0, y1 = (p_lo if lo is None else lo), (p_hi if hi is None else hi)
+        if y1 > p_lo and y0 < p_hi:
+            fig.add_hrect(y0=max(y0, p_lo), y1=min(y1, p_hi), yref="y", fillcolor=color,
+                          opacity=0.45, line_width=0, layer="below")
+
+    fig.add_trace(go.Scatter(x=d["Date"], y=adj, name="Adj Close", yaxis="y2",
+                             line=dict(color="blue", width=2.5)))
+    fig.add_trace(go.Scatter(x=d["Date"], y=pct.round(2), name="% of ATH", meta="pct",
+                             line=dict(color=PCT_ATH_COLOR, width=1.6)))
+
+    # Start of the current year: last close on or before Jan 1 (markets are closed Jan 1)
+    jan1 = pd.Timestamp(last_date.year, 1, 1)
+    prior = d[d["Date"] <= jan1]
+    if prior.empty:
+        prior = d.iloc[:1]
+    y0_row = prior.iloc[-1]
+    y0_date, y0_px = y0_row["Date"], float(y0_row["Adj Close"])
+    ytd = 100 * (float(last["Adj Close"]) / y0_px - 1)
+    fig.add_trace(go.Scatter(x=[y0_date], y=[y0_px], yaxis="y2", mode="markers", showlegend=False, hoverinfo="skip",
+                             cliponaxis=False,
+                             marker=dict(symbol="diamond", color="white", size=11,
+                                         line=dict(color=YEAR_START_COLOR, width=2))))
+    fig.add_annotation(x=y0_date, y=y0_px, yref="y2", text=f"Jan 1 {last_date.year}: ${y0_px:,.2f} "
+                       f"({y0_date:%m/%d/%Y} close) · YTD {ytd:+.1f}%",
+                       showarrow=False, yanchor="top", yshift=-10, xanchor="left",
+                       font=dict(color=YEAR_START_COLOR, size=12))
+
+    # Most recent all-time high: gold dot, label, dashed gray line across to later dates
+    ath, ath_date = float(last["ATH"]), last["ATH_Date"]
+    in_view = ath_date >= start
+    line_start = ath_date if in_view else start
+    fig.add_trace(go.Scatter(x=[line_start, x_end], y=[ath, ath], yaxis="y2", showlegend=False, mode="lines",
+                             line=dict(color="gray", dash="dash", width=1.5), hoverinfo="skip"))
+    label = f"ATH ${ath:,.2f} on {ath_date:%m/%d/%Y}"
+    if in_view:
+        fig.add_trace(go.Scatter(x=[ath_date], y=[ath], yaxis="y2", mode="markers", showlegend=False,
+                                 hoverinfo="skip", cliponaxis=False,
+                                 marker=dict(color="#f5b83d", size=11, line=dict(color="blue", width=1.5))))
+    else:
+        label += " (before this chart)"
+    late = in_view and ath_date > start + (last_date - start) / 2
+    fig.add_annotation(x=line_start, y=ath, yref="y2", text=label, showarrow=False, yanchor="bottom", yshift=6,
+                       xanchor="right" if late else "left", font=dict(color="dimgray", size=12))
+
+    lo, hi = float(adj.min()), max(float(adj.max()), ath)
+    pad = (hi - lo) * 0.06
+    ticks = dict(ticks="outside", ticklen=6, showline=True, linecolor="#999")
+    fig.update_layout(
+        template="plotly_white", height=560, hovermode="x unified",
+        title=dict(text=f"<b>{ticker}: Price and % of All-Time High, Trailing Year</b>"),
+        legend=dict(orientation="h", yanchor="bottom", y=1.0, xanchor="left", x=0),
+        margin=dict(l=60, r=60, t=90, b=50),
+        meta={"readout": True},
+        xaxis=dict(range=[start, x_end], dtick="M1", tickformat="%m/%y", hoverformat="%m/%d/%Y",
+                   showspikes=True, spikemode="across", spikesnap="cursor", spikethickness=1,
+                   spikecolor="gray", spikedash="dot", **ticks),
+        yaxis=dict(title=dict(text="% of ATH", font=dict(color=PCT_ATH_COLOR)),
+                   tickfont=dict(color=PCT_ATH_COLOR), ticksuffix="%", tickformat=".0f",
+                   range=[p_lo, p_hi], **ticks, tickcolor=PCT_ATH_COLOR,
+                   minor=dict(ticks="outside", ticklen=3, tickcolor=PCT_ATH_COLOR, showgrid=False)),
+        yaxis2=dict(title=dict(text="Adj Close ($)", font=dict(color="blue")), tickfont=dict(color="blue"),
+                    overlaying="y", side="right", tickprefix="$", tickmode="auto", showgrid=False,
+                    range=[lo - pad, hi + pad * 1.5], **ticks, tickcolor="blue",
+                    minor=dict(ticks="outside", ticklen=3, tickcolor="blue", showgrid=False)),
+    )
+    for t in fig.data:  # no floating hover label; the page shows values in a fixed box
+        if t.hoverinfo != "skip":
+            t.hoverinfo = "none"
+    return fig
+
+
+
+SWING_UP, SWING_DOWN = "#1f8fe5", "#f47b20"   # blue / orange as in the Visual Capitalist cycle chart
+
+
+def swings(px: list, thresh: float) -> list:
+    """Split prices into alternating up/down legs (start, end, +1/-1); a leg ends at its extreme once
+    price reverses by thresh from it. The last leg is the current one, still open."""
+    legs, start, ext, direction = [], 0, 0, 0
+    for i in range(1, len(px)):
+        if direction == 0:  # wait for the first move of thresh from the starting price
+            if px[i] >= px[0] * (1 + thresh):
+                direction, ext = 1, i
+            elif px[i] <= px[0] * (1 - thresh):
+                direction, ext = -1, i
+            continue
+        if direction == 1:
+            if px[i] >= px[ext]:
+                ext = i
+            elif px[i] <= px[ext] * (1 - thresh):
+                legs.append((start, ext, 1))
+                start, direction, ext = ext, -1, i
+        else:
+            if px[i] <= px[ext]:
+                ext = i
+            elif px[i] >= px[ext] * (1 + thresh):
+                legs.append((start, ext, -1))
+                start, direction, ext = ext, 1, i
+    if direction == 0:
+        direction = 1 if px[-1] >= px[0] else -1
+    legs.append((start, len(px) - 1, direction))
+    return legs
+
+
+def swing_chart(df: pd.DataFrame, ticker: str) -> go.Figure:
+    """Trailing year as up/down swings, each restarting at 0% (market-cycle style)."""
+    last_date = df["Date"].max()
+    d = df[df["Date"] >= last_date - pd.DateOffset(years=1)].reset_index(drop=True)
+    thresh = float(df["SwingThresh"].iloc[-1])
+    dates, px = d["Date"].tolist(), d["Adj Close"].astype(float).tolist()
+    legs = swings(px, thresh)
+    rets = [[100 * (p / px[s] - 1) for p in px[s:e + 1]] for s, e, _ in legs]
+    max_abs = max(abs(r[-1]) for r in rets) or 1
+    span = max(max(abs(v) for v in r) for r in rets)
+
+    fig = go.Figure()
+    stats = {1: [], -1: []}
+    for n, ((s, e, sign), seg_r) in enumerate(zip(legs, rets)):
+        is_open = n == len(legs) - 1
+        seg_d = dates[s:e + 1]
+        color = SWING_UP if sign == 1 else SWING_DOWN
+        ret, days = seg_r[-1], (seg_d[-1] - seg_d[0]).days
+        avg = sum(seg_r) / len(seg_r)
+        if not is_open:
+            stats[sign].append((ret, days))
+        fig.add_trace(go.Scatter(
+            x=seg_d, y=seg_r, mode="lines", fill="tozeroy", line=dict(color=color, width=1.2),
+            fillcolor=color, opacity=0.55 if is_open else 1, showlegend=False,
+            hovertemplate=f"%{{x|%m/%d/%Y}}: %{{y:+.1f}}% since {seg_d[0]:%m/%d/%Y}<extra></extra>"))
+        size = 14 + 34 * (abs(ret) / max_abs) ** 0.5
+        kind = "Up" if sign == 1 else "Down"
+        fig.add_trace(go.Scatter(
+            x=[seg_d[-1]], y=[ret], mode="markers+text", showlegend=False, cliponaxis=False,
+            marker=dict(size=size, color="white" if is_open else color, line=dict(color=color, width=2)),
+            text=[f"{ret:+.1f}%"], textposition="top center" if sign == 1 else "bottom center",
+            textfont=dict(size=11, color="#333"),
+            hovertemplate=(f"{kind} swing{' (so far)' if is_open else ''}: {ret:+.1f}% over {days} days"
+                           f"<br>{seg_d[0]:%m/%d/%Y} → {seg_d[-1]:%m/%d/%Y}"
+                           f"<br>average {avg:+.1f}% vs. swing start<extra></extra>")))
+    fig.add_hline(y=0, line=dict(color="#555", width=1))
+    summary = []
+    for sign, name in ((1, "Up swings"), (-1, "Down swings")):
+        if stats[sign]:
+            r = sum(x for x, _ in stats[sign]) / len(stats[sign])
+            dd = sum(x for _, x in stats[sign]) / len(stats[sign])
+            dot = SWING_UP if sign == 1 else SWING_DOWN
+            summary.append(f"<span style='color:{dot}'>●</span> {name}: "
+                           f"{len(stats[sign])}, avg {r:+.1f}% over {dd:.0f} days")
+    fig.add_annotation(xref="paper", yref="paper", x=0.01, y=0.02, xanchor="left", yanchor="bottom",
+                       showarrow=False, align="left", bgcolor="rgba(255,255,255,0.85)",
+                       bordercolor="#ccc", borderwidth=1, font=dict(size=11),
+                       text="<br>".join(summary + ["Hollow bubble = current swing, still open"]))
+    ticks = dict(ticks="outside", ticklen=6, showline=True, linecolor="#999")
+    fig.update_layout(
+        template="plotly_white", height=520, hovermode="closest",
+        title=dict(text=f"<b>{ticker}: Up and Down Swings (≥{thresh:.1%} reversal), Trailing Year</b>"),
+        margin=dict(l=60, r=40, t=70, b=50),
+        xaxis=dict(range=[dates[0], last_date + pd.Timedelta(days=10)], dtick="M1", tickformat="%m/%y", **ticks),
+        yaxis=dict(title="Return since swing start", ticksuffix="%", zeroline=False,
+                   range=[-span * 1.35, span * 1.35], **ticks),
+    )
+    return fig
+
+
+BAND_BAR = {"high": "#4caf6a", "mid": "#e6b422", "low": "#8b1a1a"}   # Overview % of ATH colors
+
+
+def ath_dist_chart(df: pd.DataFrame, ticker: str) -> go.Figure:
+    """Cumulative distribution of daily % of ATH over the trailing year:
+    for each level, the share of trading days at or below it."""
+    last_date = df["Date"].max()
+    d = df[df["Date"] >= last_date - pd.DateOffset(years=1)]
+    pct = (100 * d["Adj Close"].astype(float) / d["ATH"].astype(float)).clip(upper=100).to_numpy()
+    n = len(pct)
+    xs = np.sort(pct)
+    ys = 100 * np.arange(1, n + 1) / n          # share of days at or below each value
+    lo = math.floor(xs[0]) - 0.5
+
+    fig = go.Figure()
+    # background bands in the Overview colors (< 94 red, 94-97 yellow, >= 97 green)
+    for x0, x1, color in ((lo, 94, "#f6d6d6"), (94, 97, "#fff1bf"), (97, 100.5, "#d8f0dc")):
+        if x1 > lo:
+            fig.add_vrect(x0=max(x0, lo), x1=x1, fillcolor=color, opacity=0.45, line_width=0, layer="below")
+    fig.add_trace(go.Scatter(
+        x=np.concatenate([[lo], xs]), y=np.concatenate([[0], ys]), mode="lines", line_shape="hv",
+        line=dict(color=PCT_ATH_COLOR, width=2.5), showlegend=False,
+        hovertemplate="%{y:.1f}% of days at or below %{x:.1f}% of ATH<extra></extra>"))
+
+    today = float(pct[-1])
+    share = 100 * float((pct <= today).mean())
+    fig.add_vline(x=today, line=dict(color=PCT_ATH_COLOR, dash="dash", width=1.5))
+    fig.add_trace(go.Scatter(x=[today], y=[share], mode="markers", showlegend=False, cliponaxis=False,
+                             marker=dict(color="white", size=11, line=dict(color=PCT_ATH_COLOR, width=2.5)),
+                             hovertemplate=f"Today {today:.1f}% of ATH: {share:.0f}% of days were at or below"
+                                           "<extra></extra>"))
+    right = today > (lo + 100) / 2
+    fig.add_annotation(x=today, y=share, text=f"Today {today:.1f}%<br>{share:.0f}% of days at or below",
+                       showarrow=False, xanchor="right" if right else "left", xshift=-10 if right else 10,
+                       yanchor="bottom", yshift=4, align="right" if right else "left",
+                       font=dict(color=PCT_ATH_COLOR, size=12), bgcolor="rgba(255,255,255,0.8)")
+
+    high, mid = 100 * (pct >= 97).mean(), 100 * ((pct >= 94) & (pct < 97)).mean()
+    fig.add_annotation(xref="paper", yref="paper", x=0.01, y=0.98, xanchor="left", yanchor="top",
+                       showarrow=False, align="left", bgcolor="rgba(255,255,255,0.85)",
+                       bordercolor="#ccc", borderwidth=1, font=dict(size=11),
+                       text=(f"<span style='color:{BAND_BAR['high']}'>■</span> ≥ 97%: {high:.0f}% of days<br>"
+                             f"<span style='color:{BAND_BAR['mid']}'>■</span> 94–97%: {mid:.0f}%<br>"
+                             f"<span style='color:{BAND_BAR['low']}'>■</span> < 94%: {100 - high - mid:.0f}%<br>"
+                             f"{n} trading days"))
+    ticks = dict(ticks="outside", ticklen=6, showline=True, linecolor="#999")
+    fig.update_layout(
+        template="plotly_white", height=460, hovermode="closest",
+        title=dict(text=f"<b>{ticker}: Cumulative Distribution of % of ATH, Trailing Year</b>"),
+        margin=dict(l=60, r=40, t=70, b=55), meta={"norange": True},
+        xaxis=dict(title="% of ATH", ticksuffix="%", range=[lo, 100.5], **ticks,
+                   minor=dict(ticks="outside", ticklen=3, dtick=0.5, showgrid=False)),
+        yaxis=dict(title="% of days at or below", ticksuffix="%", range=[0, 102], dtick=20, **ticks,
+                   minor=dict(ticks="outside", ticklen=3, dtick=10, showgrid=False)),
+    )
+    return fig
