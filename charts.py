@@ -94,7 +94,7 @@ def _score_chart(df: pd.DataFrame, settings: dict, title: str, x_range: list,
                    range=[0, y1_max], dtick=5, tickfont=dict(color="darkred")),
         yaxis2=dict(title=dict(text="Adj Close ($)", font=dict(color="blue")),
                     overlaying="y", side="right", range=[y2_min, y2_max],
-                    tickfont=dict(color="blue"), showgrid=False, tickprefix="$"),
+                    tickfont=dict(color="blue"), showgrid=False, tickprefix="$", hoverformat=",.2f"),
     )
     return fig
 
