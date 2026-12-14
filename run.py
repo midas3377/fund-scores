@@ -11,8 +11,8 @@ from pathlib import Path
 import plotly
 import yaml
 
-from charts import (ath_dist_chart, ath_pct_chart, decomposition_chart, ma_adx_chart, span_chart,
-                    swing_chart, year_chart)
+from charts import (ath_dist_chart, ath_pct_chart, decomposition_chart, ma_adx_chart, price_dist_chart,
+                    span_chart, swing_chart, year_chart)
 from score import ticker_scores
 
 HERE = Path(__file__).parent
@@ -114,8 +114,9 @@ def info_panel(threshold: float) -> str:
         contributes to the score each day.</li>
       <li><b>Moving Averages and ADX, Trailing Year</b>: price over the past year with its
         moving averages, and a trend-strength panel below (explained next).</li>
-      <li><b>Price and % of All-Time High</b>, <b>Up and Down Swings</b>, and <b>Cumulative
-        Distribution of % of ATH</b>, all over the trailing year (explained below).</li>
+      <li><b>Price and % of All-Time High</b>, <b>Up and Down Swings</b>, <b>Cumulative
+        Distribution of Adj Close</b>, and <b>Cumulative Distribution of % of ATH</b>, all over
+        the trailing year (explained below).</li>
     </ul>
 
     <h3>Moving Averages and ADX chart</h3>
@@ -157,6 +158,18 @@ def info_panel(threshold: float) -> str:
     That means a turning point is only confirmed some days after it happens. Each swing's
     hover text also gives its average level, for example how far below the peak the price sat
     on an average day during a decline.</p>
+
+    <h3>Cumulative Distribution of Adj Close chart</h3>
+    <p>For each price along the bottom, the blue line shows the share of the past year's
+    trading days that closed at or below that price. The circle marks today: its height is
+    today's rank within the year, so 80% means today's price beat 80% of the year's days. The
+    box gives the year's low, median and high. The background bands use the Overview colors,
+    measured against today's all-time high (dotted gold line): green at 97% of it or more,
+    yellow from 94% to 97%, red below 94%.</p>
+    <p class="note">This chart and the next one differ in what each day is compared with. Here
+    every day is measured against today's all-time high; in the next chart each day is measured
+    against the high as it stood on that day. When the fund has set new highs during the year,
+    earlier days look lower here than they do in the next chart.</p>
 
     <h3>Cumulative Distribution of % of ATH chart</h3>
     <p>For each level of % of ATH along the bottom, the purple line shows the share of the
@@ -214,6 +227,7 @@ def build() -> Path:
                 ma_adx_chart(df, ticker),
                 ath_pct_chart(df, ticker),
                 swing_chart(df, ticker),
+                price_dist_chart(df, ticker),
                 ath_dist_chart(df, ticker),
             ))
         except Exception as e:  # keep the rest of the page working if one ticker fails

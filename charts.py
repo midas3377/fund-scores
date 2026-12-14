@@ -473,3 +473,70 @@ def ath_dist_chart(df: pd.DataFrame, ticker: str) -> go.Figure:
                    minor=dict(ticks="outside", ticklen=3, dtick=10, showgrid=False)),
     )
     return fig
+
+
+def price_dist_chart(df: pd.DataFrame, ticker: str) -> go.Figure:
+    """Cumulative distribution of daily Adj Close over the trailing year:
+    for each price, the share of trading days that closed at or below it.
+    Background bands use the Overview colors measured against today's all-time high."""
+    last_date = df["Date"].max()
+    d = df[df["Date"] >= last_date - pd.DateOffset(years=1)]
+    px = d["Adj Close"].astype(float).to_numpy()
+    n = len(px)
+    xs = np.sort(px)
+    ys = 100 * np.arange(1, n + 1) / n
+    ath = float(df["ATH"].iloc[-1])
+    span = xs[-1] - xs[0]
+    lo, hi = xs[0] - 0.03 * span, max(xs[-1], ath) + 0.03 * span
+    b94, b97 = 0.94 * ath, 0.97 * ath
+
+    fig = go.Figure()
+    for x0, x1, color in ((lo, b94, "#f6d6d6"), (b94, b97, "#fff1bf"), (b97, hi, "#d8f0dc")):
+        if x1 > lo and x0 < hi:
+            fig.add_vrect(x0=max(x0, lo), x1=min(x1, hi), fillcolor=color, opacity=0.45,
+                          line_width=0, layer="below")
+    fig.add_trace(go.Scatter(
+        x=np.concatenate([[lo], xs]), y=np.concatenate([[0], ys]), mode="lines", line_shape="hv",
+        line=dict(color="blue", width=2.5), showlegend=False,
+        hovertemplate="%{y:.1f}% of days closed at or below $%{x:,.2f}<extra></extra>"))
+
+    # all-time high (gold), if it falls inside the plotted range
+    if ath <= hi:
+        fig.add_vline(x=ath, line=dict(color="#b8860b", dash="dot", width=1.5))
+        fig.add_annotation(x=ath, y=0, yref="paper", text=f"ATH ${ath:,.2f}", showarrow=False,
+                           xanchor="right", xshift=-4, yanchor="bottom", yshift=4,
+                           font=dict(color="#8a6508", size=11), bgcolor="rgba(255,255,255,0.8)")
+
+    today = float(px[-1])
+    share = 100 * float((px <= today).mean())
+    fig.add_vline(x=today, line=dict(color="blue", dash="dash", width=1.5))
+    fig.add_trace(go.Scatter(x=[today], y=[share], mode="markers", showlegend=False, cliponaxis=False,
+                             marker=dict(color="white", size=11, line=dict(color="blue", width=2.5)),
+                             hovertemplate=f"Today ${today:,.2f}: {share:.0f}% of days closed at or below"
+                                           "<extra></extra>"))
+    right = today > (lo + hi) / 2
+    fig.add_annotation(x=today, y=share, text=f"Today ${today:,.2f}<br>{share:.0f}% of days at or below",
+                       showarrow=False, xanchor="right" if right else "left", xshift=-10 if right else 10,
+                       yanchor="bottom", yshift=4, align="right" if right else "left",
+                       font=dict(color="blue", size=12), bgcolor="rgba(255,255,255,0.8)")
+
+    high, mid = 100 * (px >= b97).mean(), 100 * ((px >= b94) & (px < b97)).mean()
+    fig.add_annotation(xref="paper", yref="paper", x=0.01, y=0.98, xanchor="left", yanchor="top",
+                       showarrow=False, align="left", bgcolor="rgba(255,255,255,0.85)",
+                       bordercolor="#ccc", borderwidth=1, font=dict(size=11),
+                       text=(f"Low ${xs[0]:,.2f} · median ${float(np.median(px)):,.2f} · high ${xs[-1]:,.2f}<br>"
+                             f"<span style='color:{BAND_BAR['high']}'>■</span> ≥ ${b97:,.2f} (97% of ATH): {high:.0f}% of days<br>"
+                             f"<span style='color:{BAND_BAR['mid']}'>■</span> ${b94:,.2f}–${b97:,.2f}: {mid:.0f}%<br>"
+                             f"<span style='color:{BAND_BAR['low']}'>■</span> < ${b94:,.2f} (94%): {100 - high - mid:.0f}%<br>"
+                             f"{n} trading days"))
+    ticks = dict(ticks="outside", ticklen=6, showline=True, linecolor="#999")
+    fig.update_layout(
+        template="plotly_white", height=460, hovermode="closest",
+        title=dict(text=f"<b>{ticker}: Cumulative Distribution of Adj Close, Trailing Year</b>"),
+        margin=dict(l=60, r=40, t=70, b=55), meta={"norange": True},
+        xaxis=dict(title="Adj Close ($)", tickprefix="$", tickformat=",.2f", range=[lo, hi], **ticks,
+                   minor=dict(ticks="outside", ticklen=3, showgrid=False)),
+        yaxis=dict(title="% of days at or below", ticksuffix="%", range=[0, 102], dtick=20, **ticks,
+                   minor=dict(ticks="outside", ticklen=3, dtick=10, showgrid=False)),
+    )
+    return fig
